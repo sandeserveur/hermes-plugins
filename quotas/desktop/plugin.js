@@ -85,7 +85,7 @@ function Bar() {
     refetchInterval: 120000
   })
   const d = q.data
-  if (!d) return null
+  if (!Array.isArray(d?.groups)) return null
   const shown = d.groups.filter(g => g.id === 'claude' || g.id === 'gemini')
   return jsx(Tip, {
     label: jsx(Details, { d }),
