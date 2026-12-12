@@ -1,0 +1,5 @@
+name: team
+label: Team
+kind: standalone
+version: "1.0.0"
+description: "Desktop strip under the composer: which profile is working, on what, right now."

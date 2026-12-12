@@ -1,0 +1,98 @@
+"""Team board backend: live status of every Hermes profile working the kanban board. Read-only."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+
+from fastapi import APIRouter
+
+router = APIRouter()
+
+
+def _home() -> Path:
+    try:
+        from hermes_constants import get_hermes_home
+        return Path(get_hermes_home())
+    except ImportError:
+        return Path.home() / ".hermes"
+
+
+def _role_overrides() -> dict:
+    path = Path(__file__).with_name("roles.json")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _roles(home: Path):
+    overrides = _role_overrides()
+    order = list(overrides)
+    profiles = home / "profiles"
+    names = [p.name for p in profiles.iterdir() if (p / "config.yaml").exists()] if profiles.is_dir() else []
+    names.sort(key=lambda n: (order.index(n) if n in order else len(order), n))
+    return [(n, overrides.get(n, {}).get("emoji", "🤖"), overrides.get(n, {}).get("label", n.capitalize()))
+            for n in names]
+
+
+def _ro(path: Path):
+    return closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3))
+
+
+def _current_action(home: Path, profile: str, started_at: float | None):
+    db = home / "profiles" / profile / "state.db"
+    if not db.exists():
+        return None, None
+    with _ro(db) as c:
+        row = c.execute("select id, model, started_at from sessions where source='kanban' "
+                        "order by started_at desc limit 1").fetchone()
+        if not row or (started_at and row[2] < started_at - 5):
+            return None, None
+        call = c.execute("select tool_calls from messages where session_id=? and tool_calls is not null "
+                         "and tool_calls != '' order by id desc limit 1", (row[0],)).fetchone()
+    if not call:
+        return "", row[1]
+    try:
+        fn = json.loads(call[0])[0]
+        fn = fn.get("function", fn)
+        args = json.loads(fn.get("arguments") or "{}")
+        detail = args.get("command") or args.get("path") or args.get("name") or args.get("query") or ""
+        return f"{fn.get('name', '?')} · {str(detail)[:90]}".strip(" ·"), row[1]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return "", row[1]
+
+
+@router.get("/status")
+def status():
+    home = _home()
+    now = time.time()
+    with _ro(home / "kanban.db") as c:
+        c.row_factory = sqlite3.Row
+        tasks = c.execute(
+            "select id, title, assignee, status, started_at, completed_at, "
+            "coalesce((select summary from task_runs r where r.task_id = tasks.id and summary is not null "
+            "order by r.id desc limit 1), result) as summary "
+            "from tasks where status != 'archived' order by created_at desc limit 300").fetchall()
+    roles = []
+    for profile, emoji, label in _roles(home):
+        own = [t for t in tasks if t["assignee"] == profile]
+        running = next((t for t in own if t["status"] == "running"), None)
+        blocked = next((t for t in own if t["status"] == "blocked"), None)
+        queued = sum(1 for t in own if t["status"] in ("ready", "todo", "triage"))
+        last = next((t for t in own if t["status"] == "done"), None)
+        action, model = _current_action(home, profile, running["started_at"]) if running else (None, None)
+        state = "working" if running else "blocked" if blocked else "queued" if queued else "idle"
+        roles.append({
+            "profile": profile, "emoji": emoji, "label": label, "state": state,
+            "task": {"id": running["id"], "title": running["title"],
+                     "elapsed": int(now - (running["started_at"] or now))} if running else None,
+            "action": action, "model": model,
+            "blocked": {"id": blocked["id"], "title": blocked["title"]} if blocked else None,
+            "queued": queued,
+            "last": {"title": last["title"], "ago": int(now - (last["completed_at"] or now)),
+                     "summary": (last["summary"] or "")[:200]} if last else None,
+        })
+    return {"roles": roles, "now": int(now)}

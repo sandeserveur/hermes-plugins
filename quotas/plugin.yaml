@@ -1,0 +1,5 @@
+name: quotas
+label: Quotas
+kind: standalone
+version: "1.0.0"
+description: "Desktop status bar: Claude and Gemini subscription quota used (5h and 7d windows)."

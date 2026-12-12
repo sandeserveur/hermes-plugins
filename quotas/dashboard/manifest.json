@@ -1,0 +1,9 @@
+{
+  "name": "quotas",
+  "label": "Quotas",
+  "description": "Subscription quota used, in the desktop status bar",
+  "version": "1.0.0",
+  "icon": "Gauge",
+  "tab": {"hidden": true},
+  "api": "plugin_api.py"
+}

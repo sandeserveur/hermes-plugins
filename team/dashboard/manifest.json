@@ -1,0 +1,9 @@
+{
+  "name": "team",
+  "label": "Team",
+  "description": "Live status of the Hermes profiles working the kanban board",
+  "version": "1.0.0",
+  "icon": "Users",
+  "tab": {"hidden": true},
+  "api": "plugin_api.py"
+}
