@@ -42,47 +42,86 @@ def _ro(path: Path):
     return closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3))
 
 
+def _describe_call(raw: str) -> str:
+    try:
+        calls = json.loads(raw)
+    except (TypeError, ValueError):
+        return ""
+    call = calls[0] if isinstance(calls, list) and calls else calls
+    if not isinstance(call, dict):
+        return ""
+    fn = call.get("function", call)
+    if not isinstance(fn, dict):
+        return ""
+    args = fn.get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = {}
+    if not isinstance(args, dict):
+        args = {}
+    command = args.get("command")
+    if isinstance(command, str) and command.strip():
+        detail = command.split()[0].rsplit("/", 1)[-1]
+    else:
+        detail = args.get("path") or args.get("name") or args.get("query") or ""
+    return f"{fn.get('name', '?')} · {str(detail)[:90]}".strip(" ·")
+
+
 def _current_action(home: Path, profile: str, started_at: float | None):
     db = home / "profiles" / profile / "state.db"
     if not db.exists():
         return None, None
-    with _ro(db) as c:
-        row = c.execute("select id, model, started_at from sessions where source='kanban' "
-                        "order by started_at desc limit 1").fetchone()
-        if not row or (started_at and row[2] < started_at - 5):
-            return None, None
-        call = c.execute("select tool_calls from messages where session_id=? and tool_calls is not null "
-                         "and tool_calls != '' order by id desc limit 1", (row[0],)).fetchone()
-    if not call:
-        return "", row[1]
     try:
-        fn = json.loads(call[0])[0]
-        fn = fn.get("function", fn)
-        args = json.loads(fn.get("arguments") or "{}")
-        detail = args.get("command") or args.get("path") or args.get("name") or args.get("query") or ""
-        return f"{fn.get('name', '?')} · {str(detail)[:90]}".strip(" ·"), row[1]
-    except (ValueError, KeyError, IndexError, TypeError):
-        return "", row[1]
+        with _ro(db) as c:
+            row = c.execute("select id, model, started_at from sessions where source='kanban' "
+                            "order by started_at desc limit 1").fetchone()
+            if not row or (started_at and (row[2] is None or row[2] < started_at - 5)):
+                return None, None
+            call = c.execute("select tool_calls from messages where session_id=? and tool_calls is not null "
+                             "and tool_calls != '' order by id desc limit 1", (row[0],)).fetchone()
+    except sqlite3.Error:
+        return None, None
+    return (_describe_call(call[0]) if call else ""), row[1]
+
+
+ACTIVE = ("running", "blocked", "ready", "todo", "triage")
+SUMMARY = ("coalesce((select summary from task_runs r where r.task_id = t.id and summary is not null "
+           "order by r.id desc limit 1), result) as summary")
+
+
+def _load_tasks(db: Path):
+    if not db.exists():
+        return [], {}
+    try:
+        with _ro(db) as c:
+            c.row_factory = sqlite3.Row
+            active = c.execute(
+                "select id, title, assignee, status, started_at from tasks t where status in (?,?,?,?,?) "
+                "order by created_at desc", ACTIVE).fetchall()
+            done = c.execute(
+                f"select id, title, assignee, completed_at, {SUMMARY} from tasks t "
+                "where status = 'done' and id = (select id from tasks d where d.assignee = t.assignee "
+                "and d.status = 'done' order by coalesce(d.completed_at, 0) desc, d.created_at desc limit 1)"
+            ).fetchall()
+    except sqlite3.Error:
+        return [], {}
+    return active, {t["assignee"]: t for t in done}
 
 
 @router.get("/status")
 def status():
     home = _home()
     now = time.time()
-    with _ro(home / "kanban.db") as c:
-        c.row_factory = sqlite3.Row
-        tasks = c.execute(
-            "select id, title, assignee, status, started_at, completed_at, "
-            "coalesce((select summary from task_runs r where r.task_id = tasks.id and summary is not null "
-            "order by r.id desc limit 1), result) as summary "
-            "from tasks where status != 'archived' order by created_at desc limit 300").fetchall()
+    tasks, last_done = _load_tasks(home / "kanban.db")
     roles = []
     for profile, emoji, label in _roles(home):
         own = [t for t in tasks if t["assignee"] == profile]
         running = next((t for t in own if t["status"] == "running"), None)
         blocked = next((t for t in own if t["status"] == "blocked"), None)
         queued = sum(1 for t in own if t["status"] in ("ready", "todo", "triage"))
-        last = next((t for t in own if t["status"] == "done"), None)
+        last = last_done.get(profile)
         action, model = _current_action(home, profile, running["started_at"]) if running else (None, None)
         state = "working" if running else "blocked" if blocked else "queued" if queued else "idle"
         roles.append({

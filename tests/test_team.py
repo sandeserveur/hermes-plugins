@@ -1,0 +1,99 @@
+import json
+import sqlite3
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.helpers import load_plugin_api
+
+api = load_plugin_api("team")
+
+TASKS = ("create table tasks (id text primary key, title text not null, assignee text, status text not null, "
+         "created_at integer not null, started_at integer, completed_at integer, result text)")
+RUNS = "create table task_runs (id integer primary key, task_id text, summary text)"
+
+
+class TeamStatusTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        for name in ("developpeur", "chercheur"):
+            (self.home / "profiles" / name).mkdir(parents=True)
+            (self.home / "profiles" / name / "config.yaml").write_text("")
+        patcher = mock.patch.object(api, "_home", return_value=self.home)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+        roles = mock.patch.object(api, "_role_overrides", return_value={})
+        roles.start()
+        self.addCleanup(roles.stop)
+
+    def kanban(self, rows, runs=()):
+        with sqlite3.connect(self.home / "kanban.db") as c:
+            c.execute(TASKS)
+            c.execute(RUNS)
+            c.executemany("insert into tasks values (?,?,?,?,?,?,?,?)", rows)
+            c.executemany("insert into task_runs (task_id, summary) values (?,?)", runs)
+
+    def state(self, profile, session_started, tool_calls):
+        with sqlite3.connect(self.home / "profiles" / profile / "state.db") as c:
+            c.execute("create table sessions (id text, model text, started_at real, source text)")
+            c.execute("create table messages (id integer primary key, session_id text, tool_calls text)")
+            c.execute("insert into sessions values ('s1', 'opus', ?, 'kanban')", (session_started,))
+            c.execute("insert into messages (session_id, tool_calls) values ('s1', ?)", (tool_calls,))
+
+    def role(self, data, profile):
+        return next(r for r in data["roles"] if r["profile"] == profile)
+
+    def test_missing_kanban_db(self):
+        data = api.status()
+        self.assertEqual({r["state"] for r in data["roles"]}, {"idle"})
+
+    def test_last_sorted_by_completed_at(self):
+        self.kanban([
+            ("a", "old created, finished last", "developpeur", "done", 1, 2, 300, None),
+            ("b", "new created, finished first", "developpeur", "done", 50, 51, 100, "result b"),
+        ], runs=[("a", "summary a")])
+        last = self.role(api.status(), "developpeur")["last"]
+        self.assertEqual(last["title"], "old created, finished last")
+        self.assertEqual(last["summary"], "summary a")
+
+    def test_active_tasks_not_truncated(self):
+        rows = [(f"d{i}", f"done {i}", "chercheur", "done", 1000 + i, 1, 2, None) for i in range(400)]
+        rows.append(("r", "running", "developpeur", "running", 1, None, None, None))
+        self.kanban(rows)
+        role = self.role(api.status(), "developpeur")
+        self.assertEqual(role["state"], "working")
+        self.assertGreaterEqual(role["task"]["elapsed"], 0)
+
+    def test_null_session_started_at(self):
+        now = int(time.time())
+        self.kanban([("r", "run", "developpeur", "running", now, now, None, None)])
+        self.state("developpeur", None, "[]")
+        role = self.role(api.status(), "developpeur")
+        self.assertIsNone(role["action"])
+
+    def test_command_is_not_returned_raw(self):
+        now = int(time.time())
+        self.kanban([("r", "run", "developpeur", "running", now, now, None, None)])
+        call = [{"function": {"name": "terminal", "arguments": json.dumps({"command": "/usr/bin/curl -H 'Authorization: secret' x"})}}]
+        self.state("developpeur", now, json.dumps(call))
+        role = self.role(api.status(), "developpeur")
+        self.assertEqual(role["action"], "terminal · curl")
+        self.assertEqual(role["model"], "opus")
+
+
+class DescribeCallTest(unittest.TestCase):
+    def test_malformed_tool_calls(self):
+        for raw in ("{", "123", '"text"', "[]", '["x"]', '{"function": "x"}', '[{"function": {"name": "a", "arguments": "[1]"}}]'):
+            self.assertIsInstance(api._describe_call(raw), str)
+
+    def test_dict_tool_call(self):
+        raw = json.dumps({"name": "read_file", "arguments": {"path": "/tmp/a"}})
+        self.assertEqual(api._describe_call(raw), "read_file · /tmp/a")
+
+
+if __name__ == "__main__":
+    unittest.main()

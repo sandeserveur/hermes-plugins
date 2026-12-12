@@ -6,13 +6,17 @@ import os
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 from fastapi import APIRouter
 
 router = APIRouter()
 
 CACHE_SECONDS = 120
-_cache = {"at": 0.0, "data": None}
+FAILURE_CACHE_SECONDS = 15
+COMMAND_TIMEOUT = 35
+_cache = {"at": 0.0, "data": None, "ttl": CACHE_SECONDS}
 _lock = threading.Lock()
 
 
@@ -26,9 +30,15 @@ def _home() -> str:
 
 def _run_json(cmd):
     home = _home()
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=home,
-                         env={**os.environ, "HOME": home}).stdout
-    return json.loads(out[out.index("{"):])
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT, cwd=home,
+                          env={**os.environ, "HOME": home})
+    if proc.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} exited with code {proc.returncode}")
+    out = proc.stdout or ""
+    start = out.find("{")
+    if start < 0:
+        raise ValueError(f"{cmd[0]} returned no JSON")
+    return json.loads(out[start:])
 
 
 def _anthropic():
@@ -62,18 +72,29 @@ def _antigravity():
 
 def _collect():
     groups, errors = [], []
-    for name, fetch in (("Anthropic", _anthropic), ("Antigravity", _antigravity)):
-        try:
-            groups.extend(fetch())
-        except Exception as exc:
-            errors.append(f"{name}: {type(exc).__name__}")
+    sources = (("Anthropic", _anthropic), ("Antigravity", _antigravity))
+    pool = ThreadPoolExecutor(max_workers=len(sources))
+    try:
+        futures = [(name, pool.submit(fetch)) for name, fetch in sources]
+        deadline = time.monotonic() + COMMAND_TIMEOUT + 3
+        for name, future in futures:
+            try:
+                groups.extend(future.result(timeout=max(0.0, deadline - time.monotonic())))
+            except FutureTimeout:
+                errors.append(f"{name}: TimeoutError")
+            except Exception as exc:
+                errors.append(f"{name}: {type(exc).__name__}")
+    finally:
+        pool.shutdown(wait=False)
     return {"groups": groups, "errors": errors, "fetched_at": int(time.time())}
 
 
 @router.get("/quotas")
 def quotas(force: int = 0):
     with _lock:
-        if force or not _cache["data"] or time.time() - _cache["at"] > CACHE_SECONDS:
-            _cache["data"] = _collect()
+        if force or not _cache["data"] or time.time() - _cache["at"] > _cache["ttl"]:
+            data = _collect()
+            _cache["data"] = data
             _cache["at"] = time.time()
+            _cache["ttl"] = FAILURE_CACHE_SECONDS if data["errors"] or not data["groups"] else CACHE_SECONDS
         return _cache["data"]

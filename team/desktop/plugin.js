@@ -14,7 +14,8 @@ const STRINGS = {
     since: (d, model) => `For ${d}${model ? ' · ' + model : ''}`,
     now: action => `Right now: ${action}`,
     waiting: title => `Waiting for your OK: ${title}`,
-    lastTask: title => `Last task: ${title}`
+    lastTask: title => `Last task: ${title}`,
+    day: 'd'
   },
   fr: {
     state: { working: 'au travail', blocked: 'attend ton accord', queued: 'en file', idle: 'au repos' },
@@ -25,7 +26,8 @@ const STRINGS = {
     since: (d, model) => `Depuis ${d}${model ? ' · ' + model : ''}`,
     now: action => `En ce moment : ${action}`,
     waiting: title => `Attend ton accord : ${title}`,
-    lastTask: title => `Dernière tâche : ${title}`
+    lastTask: title => `Dernière tâche : ${title}`,
+    day: 'j'
   }
 }
 
@@ -64,24 +66,25 @@ const CSS = `
 .is-working .tm-meta{color:var(--ui-text-secondary)}
 `
 
-function duration(s) {
+function duration(s, dayUnit) {
+  s = Number.isFinite(s) ? Math.max(0, Math.floor(s)) : 0
   if (s < 60) return `${s} s`
   if (s < 3600) return `${Math.floor(s / 60)} min`
   if (s < 86400) return `${Math.floor(s / 3600)} h`
-  return `${Math.floor(s / 86400)} d`
+  return `${Math.floor(s / 86400)} ${dayUnit}`
 }
 
 function subtitle(r, t) {
   if (r.task) return r.action || t('starting', r.task.title)
   if (r.blocked) return `⏸ ${r.blocked.title}`
   if (r.queued) return t('queuedCount', r.queued)
-  if (r.last) return t('doneAgo', duration(r.last.ago), r.last.title)
+  if (r.last) return t('doneAgo', duration(r.last.ago, t('day')), r.last.title)
   return t(`state.${r.state}`)
 }
 
 function tooltip(r, t) {
   const lines = [`${r.emoji} ${r.label} — ${t(`state.${r.state}`)}`]
-  if (r.task) lines.push(t('task', r.task.title), t('since', duration(r.task.elapsed), r.model))
+  if (r.task) lines.push(t('task', r.task.title), t('since', duration(r.task.elapsed, t('day')), r.model))
   if (r.action) lines.push(t('now', r.action))
   if (r.blocked) lines.push(t('waiting', r.blocked.title))
   if (!r.task && r.last) lines.push(t('lastTask', r.last.title), r.last.summary)

@@ -47,6 +47,15 @@ The desktop half is picked up automatically when the desktop app runs on the sam
 
 Both backends are read-only. `team` reads `kanban.db` and each profile's `state.db`. `quotas` runs `hermes usage` and `agy /usage`. Neither of them prints or stores a credential.
 
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -t .
+node --test tests/*.test.mjs
+```
+
+The Python tests also run under `pytest` and do not need FastAPI.
+
 ## License
 
 MIT

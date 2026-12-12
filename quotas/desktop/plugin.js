@@ -41,12 +41,14 @@ function color(used) {
   return 'var(--ui-success, #3fb950)'
 }
 
-function until(iso, dayUnit) {
-  if (!iso) return '—'
-  const s = Math.max(0, (new Date(iso).getTime() - Date.now()) / 1000)
-  if (s < 3600) return `${Math.round(s / 60)} min`
-  if (s < 86400) return `${Math.floor(s / 3600)} h ${String(Math.round((s % 3600) / 60)).padStart(2, '0')}`
-  return `${Math.floor(s / 86400)} ${dayUnit} ${Math.round((s % 86400) / 3600)} h`
+function until(iso, dayUnit, now = Date.now()) {
+  const at = iso ? new Date(iso).getTime() : NaN
+  if (!Number.isFinite(at)) return '—'
+  const m = Math.max(0, Math.round((at - now) / 60000))
+  if (m < 60) return `${m} min`
+  if (m < 1440) return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`
+  const h = Math.round(m / 60)
+  return `${Math.floor(h / 24)} ${dayUnit} ${h % 24} h`
 }
 
 function Gauge({ w }) {
