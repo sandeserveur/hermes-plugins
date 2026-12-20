@@ -23,23 +23,33 @@ def _home() -> Path:
 def _role_overrides() -> dict:
     path = Path(__file__).with_name("roles.json")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: entry for name, entry in data.items() if isinstance(entry, dict)}
+
+
+def _text(value, default: str) -> str:
+    return value if isinstance(value, str) and value else default
 
 
 def _roles(home: Path):
     overrides = _role_overrides()
     order = list(overrides)
     profiles = home / "profiles"
-    names = [p.name for p in profiles.iterdir() if (p / "config.yaml").exists()] if profiles.is_dir() else []
+    try:
+        names = [p.name for p in profiles.iterdir() if (p / "config.yaml").exists()] if profiles.is_dir() else []
+    except OSError:
+        names = []
     names.sort(key=lambda n: (order.index(n) if n in order else len(order), n))
-    return [(n, overrides.get(n, {}).get("emoji", "🤖"), overrides.get(n, {}).get("label", n.capitalize()))
+    return [(n, _text(overrides.get(n, {}).get("emoji"), "🤖"), _text(overrides.get(n, {}).get("label"), n.capitalize()))
             for n in names]
 
 
 def _ro(path: Path):
-    return closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3))
+    return closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=3))
 
 
 def _describe_call(raw: str) -> str:

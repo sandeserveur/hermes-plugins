@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -83,6 +84,35 @@ class TeamStatusTest(unittest.TestCase):
         role = self.role(api.status(), "developpeur")
         self.assertEqual(role["action"], "terminal · curl")
         self.assertEqual(role["model"], "opus")
+
+
+class RoleOverridesTest(unittest.TestCase):
+    def test_invalid_roles_file_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "profiles" / "dev").mkdir(parents=True)
+            (home / "profiles" / "dev" / "config.yaml").write_text("")
+            for content in ('["dev"]', '{"dev": "x"}', '{"dev": {"emoji": 3, "label": null}}'):
+                with mock.patch.object(api.Path, "read_text", return_value=content):
+                    self.assertEqual(api._roles(home), [("dev", "🤖", "Dev")])
+
+    def test_unreadable_profiles_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "profiles").mkdir()
+            with mock.patch.object(api.Path, "iterdir", side_effect=PermissionError):
+                self.assertEqual(api._roles(Path(tmp)), [])
+
+    def test_db_path_is_uri_encoded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "a #b?c" / "kanban.db"
+            db.parent.mkdir()
+            with closing(sqlite3.connect(db)) as c:
+                c.execute(TASKS)
+                c.execute(RUNS)
+                c.execute("insert into tasks values ('t1','T','dev','running',1,1,null,null)")
+                c.commit()
+            active, _ = api._load_tasks(db)
+        self.assertEqual([t["id"] for t in active], ["t1"])
 
 
 class DescribeCallTest(unittest.TestCase):

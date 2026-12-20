@@ -27,6 +27,11 @@ class RunJsonTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api._run_json(["x"])
 
+    def test_ignores_text_after_json_and_braces_before_it(self):
+        out = 'note {not json}\n{"a": {"b": 1}}\ndone {x}'
+        with mock.patch.object(api.subprocess, "run", return_value=completed(out)):
+            self.assertEqual(api._run_json(["x"]), {"a": {"b": 1}})
+
     def test_timeout_below_ui_limit(self):
         self.assertLess(api.COMMAND_TIMEOUT, 40)
         with mock.patch.object(api.subprocess, "run", return_value=completed("{}")) as run:
@@ -97,6 +102,24 @@ class ParsersTest(unittest.TestCase):
         self.assertEqual(group["id"], "gemini")
         self.assertEqual(group["windows"][0], {"window": "5h", "used": 25, "resets_at": "2026-01-01T00:00:00Z"})
         self.assertIsNone(group["windows"][1]["resets_at"])
+
+    def test_antigravity_window_names_and_bounds(self):
+        payload = {"command": {"data": {"groups": [{"name": "Other", "buckets": [
+            {"window": "weekly", "remaining_fraction": 1.2},
+            {"window": "daily", "remaining_fraction": 0.5},
+            {"window": "5h", "remaining_fraction": -0.1}]}]}}}
+        with mock.patch.object(api, "_run_json", return_value=payload):
+            group = api._antigravity()[0]
+        self.assertEqual([(w["window"], w["used"]) for w in group["windows"]], [("5h", 100), ("7d", 0)])
+
+    def test_failure_is_logged(self):
+        def fail():
+            raise RuntimeError("down")
+
+        with mock.patch.object(api, "_anthropic", fail), mock.patch.object(api, "_antigravity", lambda: []), \
+                self.assertLogs(api.log, "WARNING") as logs:
+            api._collect()
+        self.assertIn("Anthropic", logs.output[0])
 
 
 if __name__ == "__main__":

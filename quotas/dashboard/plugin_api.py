@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import threading
@@ -12,7 +13,9 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from fastapi import APIRouter
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
+WINDOWS = {"5h": "5h", "weekly": "7d", "7d": "7d"}
 CACHE_SECONDS = 120
 FAILURE_CACHE_SECONDS = 15
 COMMAND_TIMEOUT = 35
@@ -35,10 +38,18 @@ def _run_json(cmd):
     if proc.returncode != 0:
         raise RuntimeError(f"{cmd[0]} exited with code {proc.returncode}")
     out = proc.stdout or ""
+    decoder = json.JSONDecoder()
     start = out.find("{")
-    if start < 0:
-        raise ValueError(f"{cmd[0]} returned no JSON")
-    return json.loads(out[start:])
+    while start >= 0:
+        try:
+            data, _ = decoder.raw_decode(out, start)
+        except ValueError:
+            start = out.find("{", start + 1)
+            continue
+        if isinstance(data, dict):
+            return data
+        start = out.find("{", start + 1)
+    raise ValueError(f"{cmd[0]} returned no JSON")
 
 
 def _anthropic():
@@ -59,9 +70,12 @@ def _antigravity():
         is_gemini = "gemini" in group["name"].lower()
         windows = []
         for bucket in group["buckets"]:
+            window = WINDOWS.get(bucket.get("window"))
+            if not window:
+                continue
             reset = bucket.get("resets_at") or bucket.get("reset_time")
-            windows.append({"window": "5h" if bucket["window"] == "5h" else "7d",
-                            "used": round((1 - bucket["remaining_fraction"]) * 100),
+            windows.append({"window": window,
+                            "used": min(100, max(0, round((1 - bucket["remaining_fraction"]) * 100))),
                             "resets_at": None if not reset or reset.startswith("1970") else reset})
         windows.sort(key=lambda w: w["window"] != "5h")
         groups.append({"id": "gemini" if is_gemini else "antigravity-other",
@@ -82,8 +96,10 @@ def _collect():
                 groups.extend(future.result(timeout=max(0.0, deadline - time.monotonic())))
             except FutureTimeout:
                 errors.append(f"{name}: TimeoutError")
+                log.warning("quotas: %s timed out", name)
             except Exception as exc:
                 errors.append(f"{name}: {type(exc).__name__}")
+                log.warning("quotas: %s failed: %s: %s", name, type(exc).__name__, exc)
     finally:
         pool.shutdown(wait=False)
     return {"groups": groups, "errors": errors, "fetched_at": int(time.time())}
