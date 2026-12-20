@@ -39,9 +39,9 @@ The desktop half is picked up automatically when the desktop app runs on the sam
 
 ## Configuration
 
-**team**: copy `dashboard/roles.example.json` to `dashboard/roles.json` to choose each profile's emoji, display name and order. Profiles that are not listed fall back to their folder name. `roles.json` is git-ignored.
+**team**: copy `dashboard/roles.example.json` to `$HERMES_HOME/team_roles.json` to choose each profile's emoji, display name and order. The file lives outside the plugin folder, so reinstalling the plugin with `--force` keeps it. A legacy `dashboard/roles.json` is still read when `team_roles.json` does not exist. Profiles that are not listed fall back to their folder name. Tasks in review or scheduled count as queued.
 
-**quotas**: needs the `hermes` CLI with an Anthropic OAuth login and the `agy` CLI (Antigravity) signed in. If one of them is missing, the bar shows only the other one. Results are cached for 2 minutes.
+**quotas**: needs the `hermes` CLI with an Anthropic OAuth login and the `agy` CLI (Antigravity) signed in. If one of them is missing, the bar shows only the other one. Results are cached for 2 minutes. When a source fails, its last value from the past 30 minutes stays on screen and the error is listed in the tooltip.
 
 ## Privacy
 

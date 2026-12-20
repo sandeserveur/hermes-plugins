@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter
 
 router = APIRouter()
+ROLES_FILE = "team_roles.json"
 
 
 def _home() -> Path:
@@ -20,10 +21,15 @@ def _home() -> Path:
         return Path.home() / ".hermes"
 
 
-def _role_overrides() -> dict:
-    path = Path(__file__).with_name("roles.json")
+def _roles_file(home: Path) -> Path:
+    path = home / ROLES_FILE
+    legacy = Path(__file__).with_name("roles.json")
+    return legacy if not path.exists() and legacy.exists() else path
+
+
+def _role_overrides(home: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(_roles_file(home).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
@@ -36,7 +42,7 @@ def _text(value, default: str) -> str:
 
 
 def _roles(home: Path):
-    overrides = _role_overrides()
+    overrides = _role_overrides(home)
     order = list(overrides)
     profiles = home / "profiles"
     try:
@@ -96,7 +102,8 @@ def _current_action(home: Path, profile: str, started_at: float | None):
     return (_describe_call(call[0]) if call else ""), row[1]
 
 
-ACTIVE = ("running", "blocked", "ready", "todo", "triage")
+QUEUED = ("ready", "todo", "triage", "review", "scheduled")
+ACTIVE = ("running", "blocked") + QUEUED
 SUMMARY = ("coalesce((select summary from task_runs r where r.task_id = t.id and summary is not null "
            "order by r.id desc limit 1), result) as summary")
 
@@ -108,7 +115,7 @@ def _load_tasks(db: Path):
         with _ro(db) as c:
             c.row_factory = sqlite3.Row
             active = c.execute(
-                "select id, title, assignee, status, started_at from tasks t where status in (?,?,?,?,?) "
+                f"select id, title, assignee, status, started_at from tasks t where status in ({','.join('?' * len(ACTIVE))}) "
                 "order by created_at desc", ACTIVE).fetchall()
             done = c.execute(
                 f"select id, title, assignee, completed_at, {SUMMARY} from tasks t "
@@ -130,7 +137,7 @@ def status():
         own = [t for t in tasks if t["assignee"] == profile]
         running = next((t for t in own if t["status"] == "running"), None)
         blocked = next((t for t in own if t["status"] == "blocked"), None)
-        queued = sum(1 for t in own if t["status"] in ("ready", "todo", "triage"))
+        queued = sum(1 for t in own if t["status"] in QUEUED)
         last = last_done.get(profile)
         action, model = _current_action(home, profile, running["started_at"]) if running else (None, None)
         state = "working" if running else "blocked" if blocked else "queued" if queued else "idle"

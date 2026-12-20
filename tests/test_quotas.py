@@ -42,6 +42,7 @@ class RunJsonTest(unittest.TestCase):
 class CollectTest(unittest.TestCase):
     def setUp(self):
         api._cache.update({"at": 0.0, "data": None, "ttl": api.CACHE_SECONDS})
+        api._last_good.clear()
 
     def test_sources_run_in_parallel(self):
         def slow():
@@ -69,6 +70,27 @@ class CollectTest(unittest.TestCase):
                 mock.patch.object(api, "_antigravity", lambda: [{"id": "gemini"}]):
             api.quotas()
         self.assertEqual(api._cache["ttl"], api.CACHE_SECONDS)
+
+    def test_last_good_value_kept_on_failure(self):
+        def fail():
+            raise RuntimeError("down")
+
+        with mock.patch.object(api, "_anthropic", lambda: [{"id": "claude"}]), \
+                mock.patch.object(api, "_antigravity", lambda: [{"id": "gemini"}]):
+            api._collect()
+        with mock.patch.object(api, "_anthropic", fail), mock.patch.object(api, "_antigravity", lambda: []):
+            data = api._collect()
+        self.assertEqual(data["groups"], [{"id": "claude"}])
+        self.assertEqual(data["errors"], ["Anthropic: RuntimeError"])
+
+    def test_last_good_value_expires(self):
+        def fail():
+            raise RuntimeError("down")
+
+        api._last_good["Anthropic"] = (time.time() - api.STALE_SECONDS - 1, [{"id": "claude"}])
+        with mock.patch.object(api, "_anthropic", fail), mock.patch.object(api, "_antigravity", lambda: []):
+            data = api._collect()
+        self.assertEqual(data["groups"], [])
 
     def test_failed_cache_expires_quickly(self):
         calls = []

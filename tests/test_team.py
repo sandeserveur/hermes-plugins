@@ -61,6 +61,16 @@ class TeamStatusTest(unittest.TestCase):
         self.assertEqual(last["title"], "old created, finished last")
         self.assertEqual(last["summary"], "summary a")
 
+    def test_review_and_scheduled_are_queued(self):
+        self.kanban([
+            ("a", "in review", "developpeur", "review", 1, None, None, None),
+            ("b", "scheduled", "chercheur", "scheduled", 2, None, None, None),
+        ])
+        data = api.status()
+        for profile in ("developpeur", "chercheur"):
+            role = self.role(data, profile)
+            self.assertEqual((role["state"], role["queued"]), ("queued", 1))
+
     def test_active_tasks_not_truncated(self):
         rows = [(f"d{i}", f"done {i}", "chercheur", "done", 1000 + i, 1, 2, None) for i in range(400)]
         rows.append(("r", "running", "developpeur", "running", 1, None, None, None))
@@ -95,6 +105,24 @@ class RoleOverridesTest(unittest.TestCase):
             for content in ('["dev"]', '{"dev": "x"}', '{"dev": {"emoji": 3, "label": null}}'):
                 with mock.patch.object(api.Path, "read_text", return_value=content):
                     self.assertEqual(api._roles(home), [("dev", "🤖", "Dev")])
+
+    def test_roles_file_lives_in_hermes_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / api.ROLES_FILE).write_text('{"dev": {"emoji": "x", "label": "Dev X"}}', encoding="utf-8")
+            self.assertEqual(api._role_overrides(home), {"dev": {"emoji": "x", "label": "Dev X"}})
+            self.assertEqual(api._roles_file(home), home / api.ROLES_FILE)
+
+    def test_legacy_roles_file_used_when_home_file_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            legacy = Path(tmp) / "plugin" / "roles.json"
+            legacy.parent.mkdir()
+            legacy.write_text('{"dev": {"emoji": "y"}}', encoding="utf-8")
+            with mock.patch.object(api, "__file__", str(legacy.with_name("plugin_api.py"))):
+                self.assertEqual(api._role_overrides(home), {"dev": {"emoji": "y"}})
+                (home / api.ROLES_FILE).write_text('{"dev": {"emoji": "z"}}', encoding="utf-8")
+                self.assertEqual(api._role_overrides(home), {"dev": {"emoji": "z"}})
 
     def test_unreadable_profiles_dir(self):
         with tempfile.TemporaryDirectory() as tmp:

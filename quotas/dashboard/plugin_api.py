@@ -19,7 +19,9 @@ WINDOWS = {"5h": "5h", "weekly": "7d", "7d": "7d"}
 CACHE_SECONDS = 120
 FAILURE_CACHE_SECONDS = 15
 COMMAND_TIMEOUT = 35
+STALE_SECONDS = 1800
 _cache = {"at": 0.0, "data": None, "ttl": CACHE_SECONDS}
+_last_good = {}
 _lock = threading.Lock()
 
 
@@ -93,13 +95,20 @@ def _collect():
         deadline = time.monotonic() + COMMAND_TIMEOUT + 3
         for name, future in futures:
             try:
-                groups.extend(future.result(timeout=max(0.0, deadline - time.monotonic())))
+                result = future.result(timeout=max(0.0, deadline - time.monotonic()))
             except FutureTimeout:
                 errors.append(f"{name}: TimeoutError")
                 log.warning("quotas: %s timed out", name)
             except Exception as exc:
                 errors.append(f"{name}: {type(exc).__name__}")
                 log.warning("quotas: %s failed: %s: %s", name, type(exc).__name__, exc)
+            else:
+                groups.extend(result)
+                _last_good[name] = (time.time(), result)
+                continue
+            at, last = _last_good.get(name, (0.0, []))
+            if time.time() - at < STALE_SECONDS:
+                groups.extend(last)
     finally:
         pool.shutdown(wait=False)
     return {"groups": groups, "errors": errors, "fetched_at": int(time.time())}
