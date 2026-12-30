@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,17 @@ CACHE_SECONDS = 120
 FAILURE_CACHE_SECONDS = 15
 COMMAND_TIMEOUT = 35
 STALE_SECONDS = 1800
+# `hermes usage` reads any utilization <= 1 as a fraction, so 1% used is reported as 100%.
+ANTHROPIC_USAGE_SCRIPT = """
+import json
+from agent import account_usage as usage
+build = usage._usage_windows
+usage._usage_windows = lambda *args, **kwargs: build(*args, **{**kwargs, "fraction": False})
+snapshot = usage.fetch_account_usage("anthropic")
+print(json.dumps({"windows": [{"label": w.label, "used_percent": w.used_percent,
+                               "resets_at": w.reset_at.isoformat() if w.reset_at else None}
+                              for w in snapshot.windows]}))
+"""
 _cache = {"at": 0.0, "data": None, "ttl": CACHE_SECONDS}
 _last_good = {}
 _lock = threading.Lock()
@@ -54,8 +66,16 @@ def _run_json(cmd):
     raise ValueError(f"{cmd[0]} returned no JSON")
 
 
+def _anthropic_usage():
+    try:
+        return _run_json([sys.executable, "-c", ANTHROPIC_USAGE_SCRIPT])
+    except (RuntimeError, ValueError) as exc:
+        log.warning("quotas: direct usage read failed, falling back to hermes usage: %s", exc)
+        return _run_json(["hermes", "usage", "--provider", "anthropic", "--json"])
+
+
 def _anthropic():
-    data = _run_json(["hermes", "usage", "--provider", "anthropic", "--json"])
+    data = _anthropic_usage()
     windows = {w["label"]: w for w in data.get("windows", [])}
     out = []
     for key, label in (("Current session", "5h"), ("Current week", "7d")):

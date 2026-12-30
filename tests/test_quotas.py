@@ -1,6 +1,9 @@
+import os
 import subprocess
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests.helpers import load_plugin_api
@@ -114,6 +117,31 @@ class ParsersTest(unittest.TestCase):
             group = api._anthropic()[0]
         self.assertEqual([w["window"] for w in group["windows"]], ["5h", "7d"])
         self.assertEqual(group["windows"][0]["used"], 13)
+
+    def test_one_percent_is_not_read_as_a_full_quota(self):
+        fake = (
+            "from types import SimpleNamespace\n"
+            "def _usage_windows(value, *, fraction=False):\n"
+            "    used = value * 100 if fraction and value <= 1 else value\n"
+            "    return [SimpleNamespace(label='Current session', used_percent=used, reset_at=None)]\n"
+            "def fetch_account_usage(provider):\n"
+            "    return SimpleNamespace(windows=_usage_windows(1.0, fraction=True))\n")
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "agent").mkdir()
+            (Path(root) / "agent" / "__init__.py").write_text("")
+            (Path(root) / "agent" / "account_usage.py").write_text(fake)
+            with mock.patch.dict(os.environ, {"PYTHONPATH": root}), \
+                    mock.patch.object(api, "_home", return_value=root):
+                group = api._anthropic()[0]
+        self.assertEqual(group["windows"][0]["used"], 1)
+
+    def test_falls_back_to_hermes_usage(self):
+        payload = {"windows": [{"label": "Current week", "used_percent": 40}]}
+        with mock.patch.object(api, "_run_json", side_effect=[RuntimeError("changed"), payload]) as run, \
+                self.assertLogs(api.log, "WARNING"):
+            group = api._anthropic()[0]
+        self.assertEqual(run.call_args.args[0][:2], ["hermes", "usage"])
+        self.assertEqual(group["windows"][0]["used"], 40)
 
     def test_antigravity(self):
         payload = {"command": {"data": {"groups": [{"name": "Gemini Pro", "buckets": [
