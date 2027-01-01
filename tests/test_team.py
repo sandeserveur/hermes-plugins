@@ -79,6 +79,23 @@ class TeamStatusTest(unittest.TestCase):
         self.assertEqual(role["state"], "working")
         self.assertGreaterEqual(role["task"]["elapsed"], 0)
 
+    def test_blocked_reason_is_the_latest_one(self):
+        self.kanban([("b", "needs you", "developpeur", "blocked", 1, 2, None, None)])
+        events = [("b", "blocked", json.dumps({"reason": "old question"})),
+                  ("b", "unblocked", None),
+                  ("b", "blocked", json.dumps({"reason": "May I delete\n  indexer 8?"}))]
+        with sqlite3.connect(self.home / "kanban.db") as c:
+            c.execute("create table task_events (id integer primary key, task_id text, kind text, payload text)")
+            c.executemany("insert into task_events (task_id, kind, payload) values (?,?,?)", events)
+        blocked = self.role(api.status(), "developpeur")["blocked"]
+        self.assertEqual(blocked["reason"], "May I delete indexer 8?")
+
+    def test_blocked_without_events_table(self):
+        self.kanban([("b", "needs you", "developpeur", "blocked", 1, 2, None, None)])
+        role = self.role(api.status(), "developpeur")
+        self.assertEqual(role["state"], "blocked")
+        self.assertIsNone(role["blocked"]["reason"])
+
     def test_null_session_started_at(self):
         now = int(time.time())
         self.kanban([("r", "run", "developpeur", "running", now, now, None, None)])

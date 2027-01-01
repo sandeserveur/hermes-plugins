@@ -4,8 +4,8 @@ Small plugins for the [Hermes](https://github.com/NousResearch/hermes-agent) des
 
 | Plugin | Where it shows up | What it does |
 |---|---|---|
-| [`team`](team/) | A strip of cards right under the chat composer | One card per Hermes profile, with its avatar, its state (working / waiting for you / queued / idle), the task it is on and the tool call it is running right now. Hover a card for details, click to open the kanban board. New profiles appear automatically, and the strip scrolls horizontally. |
-| [`quotas`](quotas/) | Right side of the status bar | Subscription quota **used** for Claude (Anthropic OAuth) and Gemini (Google Antigravity), for the 5-hour and 7-day windows. Green below 65 %, orange up to 85 %, red above. Hover for the time until each window resets. |
+| [`team`](team/) | A strip of cards right under the chat composer | One card per Hermes profile, with its avatar, its state (working / waiting for you / queued / idle), the task it is on and the tool call it is running right now. Hover a card for details (including why a task is waiting for you), click to open the kanban board. New profiles appear automatically, and the strip scrolls horizontally. |
+| [`quotas`](quotas/) | Right side of the status bar | Subscription quota **used** for Claude (Anthropic OAuth) and Gemini (Google Antigravity), for the 5-hour and 7-day windows. Green below 65 %, orange up to 85 %, red above. Hover for the time until each window resets and the usage you are on pace for at that time (shown once 10 % of the window has passed). |
 
 Both plugins ship in French and English and follow the active app theme.
 
@@ -41,7 +41,7 @@ The desktop half is picked up automatically when the desktop app runs on the sam
 
 **team**: copy `dashboard/roles.example.json` to `$HERMES_HOME/team_roles.json` to choose each profile's emoji, display name and order. The file lives outside the plugin folder, so reinstalling the plugin with `--force` keeps it. A legacy `dashboard/roles.json` is still read when `team_roles.json` does not exist. Profiles that are not listed fall back to their folder name. Tasks in review or scheduled count as queued.
 
-**quotas**: needs the `hermes` CLI with an Anthropic OAuth login and the `agy` CLI (Antigravity) signed in. If one of them is missing, the bar shows only the other one. Results are cached for 2 minutes. When a source fails, its last value from the past 30 minutes stays on screen and the error is listed in the tooltip.
+**quotas**: needs the `hermes` CLI with an Anthropic OAuth login and the `agy` CLI (Antigravity) signed in. If one of them is missing, the bar shows only the other one. Results are cached for 2 minutes. When a source fails, its last value from the past 30 minutes stays on screen (unless that window has reset since) and the error is listed in the tooltip.
 
 ## Privacy
 

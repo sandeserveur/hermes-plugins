@@ -14,6 +14,7 @@ const STRINGS = {
     since: (d, model) => `For ${d}${model ? ' · ' + model : ''}`,
     now: action => `Right now: ${action}`,
     waiting: title => `Waiting for your OK: ${title}`,
+    reason: text => `Why: ${text}`,
     lastTask: title => `Last task: ${title}`,
     day: 'd'
   },
@@ -26,6 +27,7 @@ const STRINGS = {
     since: (d, model) => `Depuis ${d}${model ? ' · ' + model : ''}`,
     now: action => `En ce moment : ${action}`,
     waiting: title => `Attend ton accord : ${title}`,
+    reason: text => `Pourquoi : ${text}`,
     lastTask: title => `Dernière tâche : ${title}`,
     day: 'j'
   }
@@ -86,7 +88,7 @@ function tooltip(r, t) {
   const lines = [`${r.emoji} ${r.label} — ${t(`state.${r.state}`)}`]
   if (r.task) lines.push(t('task', r.task.title), t('since', duration(r.task.elapsed, t('day')), r.model))
   if (r.action) lines.push(t('now', r.action))
-  if (r.blocked) lines.push(t('waiting', r.blocked.title))
+  if (r.blocked) lines.push(t('waiting', r.blocked.title), r.blocked.reason && t('reason', r.blocked.reason))
   if (!r.task && r.last) lines.push(t('lastTask', r.last.title), r.last.summary)
   return lines.filter(Boolean).join('\n')
 }

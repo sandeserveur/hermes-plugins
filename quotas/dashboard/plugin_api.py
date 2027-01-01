@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
+from datetime import datetime
 
 from fastapi import APIRouter
 
@@ -21,6 +22,8 @@ CACHE_SECONDS = 120
 FAILURE_CACHE_SECONDS = 15
 COMMAND_TIMEOUT = 35
 STALE_SECONDS = 1800
+WINDOW_SECONDS = {"5h": 5 * 3600, "7d": 7 * 86400}
+MIN_ELAPSED_FOR_PROJECTION = 0.1
 # `hermes usage` reads any utilization <= 1 as a fraction, so 1% used is reported as 100%.
 ANTHROPIC_USAGE_SCRIPT = """
 import json
@@ -106,6 +109,51 @@ def _antigravity():
     return groups
 
 
+def _reset_timestamp(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _drop_reset_windows(groups, now):
+    out = []
+    for group in groups:
+        windows = group.get("windows")
+        if isinstance(windows, list):
+            kept = []
+            for w in windows:
+                reset = _reset_timestamp(w.get("resets_at"))
+                if reset is None or reset > now:
+                    kept.append(w)
+            group = {**group, "windows": kept}
+        out.append(group)
+    return out
+
+
+def _with_projection(groups, now):
+    out = []
+    for group in groups:
+        windows = group.get("windows")
+        if isinstance(windows, list):
+            projected = []
+            for w in windows:
+                w = {k: v for k, v in w.items() if k != "projected"}
+                length = WINDOW_SECONDS.get(w.get("window"))
+                reset = _reset_timestamp(w.get("resets_at"))
+                used = w.get("used")
+                if length and reset and isinstance(used, (int, float)):
+                    elapsed = 1 - (reset - now) / length
+                    if MIN_ELAPSED_FOR_PROJECTION <= elapsed <= 1:
+                        w["projected"] = round(used / elapsed)
+                projected.append(w)
+            group = {**group, "windows": projected}
+        out.append(group)
+    return out
+
+
 def _collect():
     groups, errors = [], []
     sources = (("Anthropic", _anthropic), ("Antigravity", _antigravity))
@@ -128,10 +176,11 @@ def _collect():
                 continue
             at, last = _last_good.get(name, (0.0, []))
             if time.time() - at < STALE_SECONDS:
-                groups.extend(last)
+                groups.extend(_drop_reset_windows(last, time.time()))
     finally:
         pool.shutdown(wait=False)
-    return {"groups": groups, "errors": errors, "fetched_at": int(time.time())}
+    now = time.time()
+    return {"groups": _with_projection(groups, now), "errors": errors, "fetched_at": int(now)}
 
 
 @router.get("/quotas")

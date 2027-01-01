@@ -8,6 +8,7 @@ const STRINGS = {
   en: {
     window: { '5h': '5h', '7d': '7d' },
     used: n => `${n}% used`,
+    projected: n => `on pace for ~${n}% at reset`,
     resets: d => `resets in ${d}`,
     unavailable: list => `Unavailable: ${list}`,
     day: 'd'
@@ -15,6 +16,7 @@ const STRINGS = {
   fr: {
     window: { '5h': '5h', '7d': '7j' },
     used: n => `${n} % utilisé`,
+    projected: n => `à ce rythme ~${n} % à la recharge`,
     resets: d => `recharge dans ${d}`,
     unavailable: list => `Indisponible : ${list}`,
     day: 'j'
@@ -30,7 +32,7 @@ const CSS = `
 .qt-gauge{position:relative;width:1.75rem;height:.25rem;border-radius:999px;overflow:hidden;
   background:color-mix(in srgb,var(--ui-text-quaternary) 35%,transparent)}
 .qt-fill{position:absolute;inset:0 auto 0 0;border-radius:999px;transition:width .4s}
-.qt-tip{display:grid;grid-template-columns:auto auto auto;gap:.125rem .75rem;font-variant-numeric:tabular-nums}
+.qt-tip{display:grid;grid-template-columns:auto auto auto auto;gap:.125rem .75rem;font-variant-numeric:tabular-nums}
 .qt-tip b{grid-column:1/-1;margin-top:.25rem;font-weight:600}
 .qt-tip b:first-child{margin-top:0}
 `
@@ -69,9 +71,14 @@ function Details({ d }) {
   for (const g of d.groups) {
     rows.push(jsx('b', { children: g.subscription }, g.id))
     for (const w of g.windows) {
+      const pace = Number.isFinite(w.projected) ? w.projected : null
       rows.push(
         jsx('span', { children: t(`window.${w.window}`) }, `${g.id}${w.window}l`),
         jsx('span', { children: t('used', w.used) }, `${g.id}${w.window}u`),
+        jsx('span', {
+          style: pace >= 100 ? { color: color(pace) } : { opacity: 0.7 },
+          children: pace === null ? '' : t('projected', pace)
+        }, `${g.id}${w.window}p`),
         jsx('span', { style: { opacity: 0.7 }, children: t('resets', until(w.resets_at, t('day'))) }, `${g.id}${w.window}r`)
       )
     }

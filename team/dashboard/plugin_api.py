@@ -127,11 +127,34 @@ def _load_tasks(db: Path):
     return active, {t["assignee"]: t for t in done}
 
 
+def _block_reasons(db: Path, task_ids) -> dict:
+    if not task_ids:
+        return {}
+    marks = ",".join("?" * len(task_ids))
+    try:
+        with _ro(db) as c:
+            rows = c.execute(
+                f"select task_id, payload from task_events where kind = 'blocked' and task_id in ({marks}) "
+                "order by id", list(task_ids)).fetchall()
+    except sqlite3.Error:
+        return {}
+    reasons = {}
+    for task_id, payload in rows:
+        try:
+            reason = json.loads(payload or "{}").get("reason")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(reason, str) and reason.strip():
+            reasons[task_id] = " ".join(reason.split())[:300]
+    return reasons
+
+
 @router.get("/status")
 def status():
     home = _home()
     now = time.time()
     tasks, last_done = _load_tasks(home / "kanban.db")
+    reasons = _block_reasons(home / "kanban.db", [t["id"] for t in tasks if t["status"] == "blocked"])
     roles = []
     for profile, emoji, label in _roles(home):
         own = [t for t in tasks if t["assignee"] == profile]
@@ -146,7 +169,8 @@ def status():
             "task": {"id": running["id"], "title": running["title"],
                      "elapsed": int(now - (running["started_at"] or now))} if running else None,
             "action": action, "model": model,
-            "blocked": {"id": blocked["id"], "title": blocked["title"]} if blocked else None,
+            "blocked": {"id": blocked["id"], "title": blocked["title"],
+                        "reason": reasons.get(blocked["id"])} if blocked else None,
             "queued": queued,
             "last": {"title": last["title"], "ago": int(now - (last["completed_at"] or now)),
                      "summary": (last["summary"] or "")[:200]} if last else None,

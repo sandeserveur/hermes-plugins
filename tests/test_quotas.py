@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -94,6 +95,34 @@ class CollectTest(unittest.TestCase):
         with mock.patch.object(api, "_anthropic", fail), mock.patch.object(api, "_antigravity", lambda: []):
             data = api._collect()
         self.assertEqual(data["groups"], [])
+
+    def test_last_good_window_dropped_after_reset(self):
+        def fail():
+            raise RuntimeError("down")
+
+        past = "2020-01-01T00:00:00+00:00"
+        future = "2999-01-01T00:00:00Z"
+        api._last_good["Anthropic"] = (time.time() - 60, [{"id": "claude", "windows": [
+            {"window": "5h", "used": 90, "resets_at": past}, {"window": "7d", "used": 20, "resets_at": future}]}])
+        with mock.patch.object(api, "_anthropic", fail), mock.patch.object(api, "_antigravity", lambda: []):
+            data = api._collect()
+        self.assertEqual([w["window"] for w in data["groups"][0]["windows"]], ["7d"])
+
+    def test_projection_at_reset(self):
+        now = 1_800_000_000
+        reset = datetime.fromtimestamp(now + 3.5 * 86400, timezone.utc).isoformat()
+        groups = [{"id": "claude", "windows": [{"window": "7d", "used": 30, "resets_at": reset}]}]
+        self.assertEqual(api._with_projection(groups, now)[0]["windows"][0]["projected"], 60)
+        self.assertNotIn("projected", groups[0]["windows"][0])
+
+    def test_no_projection_early_in_window_or_without_reset(self):
+        now = 1_800_000_000
+        early = datetime.fromtimestamp(now + 5 * 3600 - 60, timezone.utc).isoformat().replace("+00:00", "Z")
+        groups = [{"id": "c", "windows": [{"window": "5h", "used": 1, "resets_at": early},
+                                          {"window": "7d", "used": 5, "resets_at": None},
+                                          {"window": "7d", "used": 5, "resets_at": "garbage"}]}]
+        windows = api._with_projection(groups, now)[0]["windows"]
+        self.assertFalse(any("projected" in w for w in windows))
 
     def test_failed_cache_expires_quickly(self):
         calls = []
